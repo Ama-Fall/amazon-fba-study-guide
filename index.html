@@ -119,9 +119,10 @@ nav.tabs .tl{font-size:10px;font-weight:700;line-height:1;letter-spacing:-.01em}
 @media(min-width:640px){.sheet-wrap{align-items:center}.sheet{border-radius:1.5rem;padding-bottom:1.5rem}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media(prefers-reduced-motion:reduce){.rise,.sheet{animation:none}.card-flip-inner{transition:none}}
+.sound-toggle{margin-left:auto;flex:0 0 auto;min-height:40px;padding:8px 14px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text);font-size:13px;font-weight:700;cursor:pointer}.sound-toggle[aria-pressed="false"]{color:var(--dim);opacity:.75}
 </style>
 </head>
-<body><header data-site-logo style="background:#0a101d;color:#ede6d6;border-bottom:1px solid #f59e2c33;font-family:system-ui,-apple-system,Segoe UI,sans-serif;position:relative;z-index:20"><div style="max-width:768px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px"><img src="logo.svg" alt="Amazon FBA Study Guide logo" width="48" height="48" style="width:48px;height:48px;border-radius:11px;display:block;flex:0 0 auto;box-shadow:0 6px 18px #0008"><div style="min-width:0"><div style="font-weight:800;font-size:16px;line-height:1.15;letter-spacing:-.01em">Amazon FBA Study Guide</div><div style="color:#f59e2c;font-size:10px;font-weight:700;letter-spacing:.18em;margin-top:3px">PATHWAY G</div></div></div></header>
+<body><header data-site-logo style="background:#0a101d;color:#ede6d6;border-bottom:1px solid #f59e2c33;font-family:system-ui,-apple-system,Segoe UI,sans-serif;position:relative;z-index:20"><div style="max-width:768px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px"><img src="logo.svg" alt="Amazon FBA Study Guide logo" width="48" height="48" style="width:48px;height:48px;border-radius:11px;display:block;flex:0 0 auto;box-shadow:0 6px 18px #0008"><div style="min-width:0"><div style="font-weight:800;font-size:16px;line-height:1.15;letter-spacing:-.01em">Amazon FBA Study Guide</div><div style="color:#f59e2c;font-size:10px;font-weight:700;letter-spacing:.18em;margin-top:3px">PATHWAY G</div></div><button type="button" id="sound-toggle" class="sound-toggle" aria-pressed="true" aria-label="Sound on. Tap to mute">Sound on</button></div></header>
 <div id="app"></div>
 <nav class="tabs" aria-label="Study guide sections"><div class="row" id="tabrow"></div></nav>
 <div id="sheet"></div>
@@ -1084,7 +1085,7 @@ document.addEventListener("keydown",function(e){ if(e.key==="Escape") closeSheet
 /* ---------- state: progress for this visit ---------- */
 var progressQ={}, progressC={};
 var view={kind:"home"};
-var quiz=null, cards=null;
+var quiz=null, cards=null, tabScroll={};
 var GOOD={price:"29.99",cost:"12.00",extra:"1.99",referral:"15",fba:"4.48",other:"0"};
 var FAKE={price:"24.99",cost:"13.99",extra:"2.35",referral:"15",fba:"5.34",other:"0"};
 var calc=Object.assign({},GOOD), glossQ="";
@@ -1446,15 +1447,62 @@ function render(keepScroll){
     +'<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+t.icon+'"/></svg>'
     +'<span class="tl">'+t.label+'</span></button>';
   }).join("");
-  window.scrollTo(0, keepScroll?y:0);
+  window.scrollTo(0, typeof keepScroll==="number"?keepScroll:keepScroll?y:0);
 }
-function go(v){ view=v; render(false); }
+function go(v,scrollY){ view=v; render(typeof scrollY==="number"?scrollY:false); }
 function startQuiz(title,ids,back){
   quiz={title:title,questions:ids.map(function(id){return QUESTIONS.filter(function(q){return q.id===id;})[0];}).filter(Boolean),
         back:back,index:0,picked:null,showOthers:false,score:0};
   go({kind:"quiz"});
 }
 function startCards(moduleId){ cards={moduleId:moduleId||null,order:null,index:0,flipped:false}; go({kind:"cards"}); }
+
+/* Sound effects: small synthesized Web Audio cues, no audio files.
+   Correct is a short bright two-note, wrong a soft low tone, and
+   finishing a round a small arpeggio. The AudioContext is created
+   only inside a click handler, so nothing ever autoplays; if Web
+   Audio or storage is unavailable every cue is a quiet no-op. */
+var SOUND_KEY="amazon-fba-study-guide-sound-v1";
+var soundOn=true;
+try{soundOn=window.localStorage.getItem(SOUND_KEY)!=="off";}catch(e){}
+var soundCtx=null;
+function updateSoundToggle(){
+ var b=document.getElementById("sound-toggle"); if(!b)return;
+ b.textContent=soundOn?"Sound on":"Sound off";
+ b.setAttribute("aria-pressed",soundOn?"true":"false");
+ b.setAttribute("aria-label",soundOn?"Sound on. Tap to mute":"Sound off. Tap to unmute");
+}
+function playSound(kind,delay){
+ if(!soundOn)return;
+ try{
+  var AC=window.AudioContext||window.webkitAudioContext; if(!AC)return;
+  if(!soundCtx)soundCtx=new AC();
+  if(soundCtx.state==="suspended"&&soundCtx.resume){var p=soundCtx.resume(); if(p&&p.catch)p.catch(function(){});}
+  var notes=kind==="correct"?[[659.25,0,.12],[987.77,.09,.18]]
+    :kind==="wrong"?[[196,0,.22]]
+    :kind==="finish"?[[523.25,0,.14],[659.25,.09,.14],[783.99,.18,.14],[1046.5,.27,.24]]:null;
+  if(!notes)return;
+  var peak=kind==="wrong"?.09:kind==="finish"?.11:.13;
+  var t0=soundCtx.currentTime+(delay||0);
+  notes.forEach(function(n){
+   var t=t0+n[1],osc=soundCtx.createOscillator(),gain=soundCtx.createGain();
+   osc.type=kind==="wrong"?"sine":"triangle";
+   osc.frequency.value=n[0];
+   gain.gain.setValueAtTime(.0001,t);
+   gain.gain.exponentialRampToValueAtTime(peak,t+.015);
+   gain.gain.exponentialRampToValueAtTime(.0001,t+n[2]);
+   osc.connect(gain); gain.connect(soundCtx.destination);
+   osc.start(t); osc.stop(t+n[2]+.02);
+  });
+ }catch(e){}
+}
+var soundToggle=document.getElementById("sound-toggle");
+if(soundToggle)soundToggle.addEventListener("click",function(){
+ soundOn=!soundOn;
+ try{window.localStorage.setItem(SOUND_KEY,soundOn?"on":"off");}catch(e){}
+ updateSoundToggle();
+});
+updateSoundToggle();
 
 document.addEventListener("click",function(e){
   var term=e.target.closest(".term");
@@ -1464,7 +1512,13 @@ document.addEventListener("click",function(e){
   if(a==="close-sheet") closeSheet();
   else if(a==="tab"){
     var k=el.dataset.key;
-    if(k==="cards") startCards(null); else go({kind:k});
+    tabScroll[view.kind]=window.scrollY;
+    /* Switching tabs never ends a practice round or a flashcard deck:
+       resume the live one exactly. Only finish, restart, or a new choice ends it. */
+    if(k==="cards"&&!cards) startCards(null);
+    else if(k==="cards") go({kind:"cards"},tabScroll.cards||0);
+    else if(k==="practice"&&quiz&&quiz.index<quiz.questions.length) go({kind:"quiz"},tabScroll.quiz||0);
+    else go({kind:k});
   }
   else if(a==="module") go({kind:"module",id:el.dataset.id});
   else if(a==="cards") startCards(el.dataset.id||null);
@@ -1478,13 +1532,14 @@ document.addEventListener("click",function(e){
   else if(a==="quiz-back") go(quiz.back);
   else if(a==="quiz-again"){ quiz.index=0; quiz.picked=null; quiz.score=0; quiz.showOthers=false; render(false); }
   else if(a==="quiz-others"){ quiz.showOthers=!quiz.showOthers; render(true); }
-  else if(a==="quiz-next"){ quiz.index++; quiz.picked=null; quiz.showOthers=false; render(false); }
+  else if(a==="quiz-next"){ if(quiz.index>=quiz.questions.length) return; quiz.index++; quiz.picked=null; quiz.showOthers=false; if(quiz.index===quiz.questions.length) playSound("finish"); render(false); }
   else if(a==="pick"){
     if(quiz.picked!==null) return;
     var i=Number(el.dataset.i), q=quiz.questions[quiz.index];
     quiz.picked=i;
     if(i===q.answer) quiz.score++;
     progressQ[q.id]=(i===q.answer);
+    playSound(i===q.answer?"correct":"wrong");
     render(true);
   }
   else if(a==="cards-shuffle"){
